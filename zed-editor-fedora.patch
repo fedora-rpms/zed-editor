@@ -1,0 +1,63 @@
+Subject: Use Fedora paths, the packaged Node runtime and the system loader
+
+Downstream only. Resolve the CLI from the GUI as well as the desktop entry.
+The name zed belongs to the ZFS event daemon on systems with OpenZFS.
+Keep explicitly configured Node paths, but do not download another Node
+runtime when probing the system fails. This follows openSUSE's approach:
+https://src.opensuse.org/pool/zed/src/branch/factory/zed-system-node-only.patch
+
+The VA and EGL libraries are in the system loader's search path. Do not
+add the library directory returned by pkg-config to RUNPATH.
+
+--- a/crates/util/src/util.rs
++++ b/crates/util/src/util.rs
+@@ -369,7 +369,7 @@
+         &["bin/zed.exe", "./cli.exe"]
+     } else if cfg!(target_os = "linux") || cfg!(target_os = "freebsd") {
+         // bin is the standard, ./cli is for the target directory in development builds.
+-        &["../bin/zed", "./cli"]
++        &["../bin/zeditor", "./cli"]
+     } else {
+         anyhow::bail!("unsupported platform for determining zed-cli path");
+     };
+--- a/crates/node_runtime/src/node_runtime.rs
++++ b/crates/node_runtime/src/node_runtime.rs
+@@ -78,7 +78,7 @@
+             .unwrap_or_default();
+         let options = NodeBinaryOptions {
+             allow_path_lookup: !settings.ignore_system_version.unwrap_or(false),
+-            allow_binary_download: true,
++            allow_binary_download: false,
+             use_paths: settings.path.as_ref().map(|node_path| {
+                 let node_path = PathBuf::from(shellexpand::tilde(node_path).as_ref());
+                 let npm_path = settings
+--- a/crates/zed/build.rs
++++ b/crates/zed/build.rs
+@@ -3,27 +3,6 @@
+ use std::process::Command;
+ 
+ fn main() {
+-    #[cfg(target_os = "linux")]
+-    {
+-        // Add rpaths for libraries that webrtc-sys dlopens at runtime.
+-        // This is mostly required for hosts with non-standard SO installation
+-        // locations such as NixOS.
+-        let dlopened_libs = ["libva", "libva-drm", "egl"];
+-
+-        let mut rpath_dirs = std::collections::BTreeSet::new();
+-        for lib in &dlopened_libs {
+-            if let Some(libdir) = pkg_config::get_variable(lib, "libdir").ok() {
+-                rpath_dirs.insert(libdir);
+-            } else {
+-                eprintln!("zed build.rs: {lib} not found in pkg-config's path");
+-            }
+-        }
+-
+-        for dir in &rpath_dirs {
+-            println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
+-        }
+-    }
+-
+     if cfg!(target_os = "macos") {
+         println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET=12.0");
+ 
